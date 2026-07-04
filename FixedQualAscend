@@ -2,10 +2,15 @@
 ----------Main Commit------------
 --/////////////////////////////--
 
---V1.2
+
+-- Added Weather Luck Requirements for transcender
+
+
+--V1.3
 
 
 -- Auto Ascend
+local MinWeather = 9
 local RarityTarget = _G.TargetRarity
 local QualityTarget = _G.TargetQuality
 local MoldTarget = _G.TargetMold
@@ -355,7 +360,7 @@ gui.ResetOnSpawn = false
 gui.Parent = plr:WaitForChild("PlayerGui")
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 260*UIScale, 0, 595*UIScale)
+frame.Size = UDim2.new(0, 260*UIScale, 0, 630*UIScale)
 frame.Position = UDim2.new(1, -280, 0.5, -180)
 --frame.Size = UDim2.new(0, 430, 0, 410)
 --frame.Position = UDim2.new(1, -450, 0.5, -180)
@@ -754,7 +759,7 @@ MakeTextBox("Class", ClassTarget, 165, TargetOptions.Class, function(text, box)
 	task.defer(RefreshCounts)
 end)
 
-MakeTextBox("Transcend", TranscendTargetShort, 485, nil, function(text, box)
+MakeTextBox("Transcend", TranscendTargetShort, 520, nil, function(text, box)
 	local richTarget = GetEnchantTierRichText(text)
 	
 	if richTarget then
@@ -768,14 +773,16 @@ MakeTextBox("Transcend", TranscendTargetShort, 485, nil, function(text, box)
 	end
 end)
 
-MakeToggle("Transcend", AscendTranscend, 520, function(v)
+MakeToggle("Transcend", AscendTranscend, 555, function(v)
 	AscendTranscend = v
 end)
 
 MakeNumberBox("Enchant Time", _G.EnchantTime, 205, function(v)
 	_G.EnchantTime = v
 end)
-
+MakeNumberBox("Min Weather x",MinWeather,485, function(v)
+	MinWeather = tonumber(v)
+end)
 MakeNumberBox("Level Time", _G.LevelTime, 245, function(v)
 	_G.LevelTime = v
 end)
@@ -789,7 +796,7 @@ MakeToggle("Level", AscendLevel, 450, function(v) AscendLevel = v end)
 
 local startButton = Instance.new("TextButton")
 startButton.Size = UDim2.new(0, 235*UIScale, 0, 32*UIScale)
-startButton.Position = UDim2.new(0, 10*UIScale, 0, 558*UIScale)
+startButton.Position = UDim2.new(0, 10*UIScale, 0, 590*UIScale)
 startButton.BackgroundColor3 = Color3.fromRGB(120,0,0)
 startButton.BorderColor3 = Color3.fromRGB(255,255,255)
 startButton.TextColor3 = Color3.fromRGB(255,255,255)
@@ -1193,7 +1200,6 @@ local function TranscendEnchant(enchantName)
 
 	repeat
 		task.wait(0.1)
-
 		swordObj = GetSwordObject(sword.Name)
 		if not swordObj or not swordObj:FindFirstChild("Main") then
 			return false
@@ -1201,7 +1207,7 @@ local function TranscendEnchant(enchantName)
 
 	until IsEnchantAtOrAboveTarget(
 		GetEnchantValueFromInfo(swordObj.Main.Gui.ItemInfo, enchantName)
-	)
+	) or game:GetService("ReplicatedStorage").Values.Lucks.Detailed.WeatherLuck.Value < MinWeather
 
 	task.wait(2.25)
 	RemoteEvent:FireServer("Set Transcender Mode", "")
@@ -1439,7 +1445,15 @@ local function RunTranscender()
 	if not AscendTranscend then
 		return false
 	end
-
+	if game:GetService("ReplicatedStorage").Values.Lucks.Detailed.WeatherLuck.Value < MinWeather then
+		local CheckTrans = GetCurrentTranscenderSword()
+		if CheckTrans then
+			WithMovementLock(function()
+				BankTranscenderSword()
+			end)
+		end
+		return false
+	end
 	local sword = GetCurrentTranscenderSword()
 
 	if not sword then
@@ -1464,7 +1478,9 @@ local function RunTranscender()
 	end
 
 	for _, enchant in ipairs({"Enchant1", "Enchant2", "Enchant3"}) do
-		TranscendEnchant(enchant)
+		if game:GetService("ReplicatedStorage").Values.Lucks.Detailed.WeatherLuck.Value >= MinWeather then
+			TranscendEnchant(enchant)
+		end
 	end
 
 	WithMovementLock(function()
