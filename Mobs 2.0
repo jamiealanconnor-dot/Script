@@ -1,3 +1,4 @@
+--V1.1
 local Area = _G.Area or "Hellish Depths"
 local BackupArea = _G.BackupArea or "Galactic HQ"
 local Distance = _G.Distance or 7
@@ -101,10 +102,12 @@ end
 
 local function CheckIfMobIsSafe(Mob)
 	if Mob then
-		if Mob.HP.Health.Value == 0 then
+		if Mob:FindFirstChild("HP").Health then
+		if Mob:FindFirstChild("HP").Health.Value == 0 then
 			Mob:Destroy()
 			return false
 		end
+		if Mob.HumanoidRootPart then
 		CheckBox.CFrame = Mob.HumanoidRootPart.CFrame
 		local touching = workspace:GetPartsInPart(CheckBox, overlapParams)
 		if #touching > 0 then
@@ -112,6 +115,8 @@ local function CheckIfMobIsSafe(Mob)
 			return false
 		else
 			return true
+		end
+		end
 		end
 	end
 end
