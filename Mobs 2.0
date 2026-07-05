@@ -1,0 +1,195 @@
+local Area = _G.Area or "Hellish Depths"
+local BackupArea = _G.BackupArea or "Galactic HQ"
+local Distance = _G.Distance or 7
+local SafeLavaDistance = _G.SafeLavaDistance or 10
+
+
+local FarmingInMain = true
+local Areas = {"Beginner's Trials","Mystical Forest","Stranded Island","Snowy Fields","Crystal Caverns","Volcanic Isles","Intraplanetarium","Ancient Mineshaft","Heavenly Gates","Galactic HQ","Hellish Depths"}
+local AreaNumber
+local BackupAreaNumber
+for i,v in pairs(Areas) do
+	if v == Area then
+		AreaNumber = i
+	end
+	if v == BackupArea then
+		BackupAreaNumber = i
+	end
+end
+local EnabledFarm
+local plr = game.Players.LocalPlayer
+local Char = plr.Character
+local UnsafeMobs = 0
+local ActiveMobs = 0
+local NoClip = false
+local BombSafety = 0
+local RunService = game:GetService("RunService")
+local hrp = Char.HumanoidRootPart
+local objectsFolder = workspace:WaitForChild("Objects")
+local ActiveSword = nil
+local FarmingShards = false
+local RecentlyDisabled = false
+local playerGui = plr:WaitForChild("PlayerGui")
+
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "FarmUI"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local button = Instance.new("TextButton")
+button.Size = UDim2.new(0, 160, 0, 40)
+button.Position = UDim2.new(1, -170, 0.7, -20)
+button.BackgroundColor3 = Color3.fromRGB(170, 0, 0)
+button.TextColor3 = Color3.new(1, 1, 1)
+button.TextScaled = true
+button.Font = Enum.Font.SourceSansBold
+button.Parent = screenGui
+
+local function UpdateUI()
+	button.Text = FarmingShards and "Farm: Enabled" or "Farm: Disabled"
+	button.BackgroundColor3 = FarmingShards and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(170, 0, 0)
+end
+
+UpdateUI()
+
+button.MouseButton2Click:Connect(function()
+    FarmingShards = false
+    screenGui:Destroy()
+end)
+
+plr.CameraMode = Enum.CameraMode.Classic
+plr.DevCameraOcclusionMode = Enum.DevCameraOcclusionMode.Invisicam
+
+local overlapParams = OverlapParams.new()
+overlapParams.FilterType = Enum.RaycastFilterType.Include
+overlapParams.FilterDescendantsInstances = {workspace.Areas[Area].Map.Decor.Damage}
+
+local CheckBox = Instance.new("Part")
+CheckBox.Parent = workspace
+CheckBox.Size = Vector3.new(SafeLavaDistance,SafeLavaDistance,SafeLavaDistance)
+CheckBox.CanCollide = false
+CheckBox.Transparency = 0.5
+CheckBox.Color = Color3.new(1,1,0.2)
+CheckBox.Anchored = true
+
+RunService.Stepped:Connect(function()
+	if NoClip then
+	for _, v in ipairs(Char:GetDescendants()) do
+		if v:IsA("BasePart") then
+			v.CanCollide = false
+		end
+	end
+	end
+end)
+
+local lastAttack = 0
+local attackCooldown = 0.05
+
+local function Attack()
+	for i,v in pairs(Char:GetChildren())do
+		if v:IsA("Tool") then
+			ActiveSword = v
+		end
+	end
+	if not ActiveSword then return end
+	if tick() - lastAttack < attackCooldown then return end
+
+	lastAttack = tick()
+	ActiveSword:Activate()
+end
+
+local function CheckIfMobIsSafe(Mob)
+	if Mob then
+		if Mob.HP.Health.Value == 0 then
+			Mob:Destroy()
+			return false
+		end
+		CheckBox.CFrame = Mob.HumanoidRootPart.CFrame
+		local touching = workspace:GetPartsInPart(CheckBox, overlapParams)
+		if #touching > 0 then
+			UnsafeMobs = UnsafeMobs + 1
+			return false
+		else
+			return true
+		end
+	end
+end
+
+local function StopFarming()
+Char.PrimaryPart.Anchored = false
+NoClip = false
+end
+
+local function TpTillDead(Mob)
+	repeat
+	if FarmingShards then
+	if objectsFolder:FindFirstChild("Bomb") or objectsFolder:FindFirstChild("ExplosionVFX") then
+		BombSafety = -100
+	else
+		BombSafety = 0
+	end
+	if CheckIfMobIsSafe(Mob) then
+	Char.PrimaryPart.Anchored = false
+	Char.PrimaryPart.CFrame = CFrame.lookAt(Mob.HumanoidRootPart.Position - Vector3.new(0,Distance+BombSafety,BombSafety),Mob.HumanoidRootPart.Position)
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	Attack()
+	task.wait()
+	Char.PrimaryPart.Anchored = true
+	else
+		Mob = false
+	end
+	else
+		Mob = false
+	end
+	until
+	Mob == false
+end
+
+button.MouseButton1Click:Connect(function()
+	EnabledFarm = not EnabledFarm
+	if not EnabledFarm and hrp then
+		hrp.CFrame = hrp.CFrame + Vector3.new(0, 10, 0)
+		game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport In Base","Return")
+		StopFarming()
+	end
+	if EnabledFarm then
+		game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport Area",AreaNumber)
+	end
+	task.wait(2)
+	FarmingShards = not FarmingShards
+	UpdateUI()
+end)
+
+while wait() do
+if FarmingShards then
+NoClip = true
+ActiveMobs = 0
+UnsafeMobs = 0
+for i,v in pairs(game.workspace.NPCs:GetChildren()) do
+	if v:FindFirstChild("HumanoidRootPart") then
+		ActiveMobs = ActiveMobs + 1
+		if CheckIfMobIsSafe(v) then
+			TpTillDead(v)
+		end
+	end
+end
+print(ActiveMobs.." | "..UnsafeMobs)
+if UnsafeMobs == ActiveMobs then
+if FarmingInMain == true then
+game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport In Base","Return")
+task.wait(2)
+game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport Area",BackupAreaNumber)
+FarmingInMain = false
+task.wait(5)
+else
+game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport In Base","Return")
+task.wait(2)
+game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport Area",AreaNumber)
+FarmingInMain = true
+task.wait(5)
+end
+end
+end
+end
