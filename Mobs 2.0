@@ -149,6 +149,9 @@ end
 
 button.MouseButton1Click:Connect(function()
 	EnabledFarm = not EnabledFarm
+	if EnabledFarm == false then
+		FarmingShards = false
+	end
 	if not EnabledFarm and hrp then
 		hrp.CFrame = hrp.CFrame + Vector3.new(0, 10, 0)
 		game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport In Base","Return")
@@ -158,7 +161,9 @@ button.MouseButton1Click:Connect(function()
 		game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport Area",AreaNumber)
 	end
 	task.wait(2)
-	FarmingShards = not FarmingShards
+	if EnabledFarm == true then
+		FarmingShards = true
+	end
 	UpdateUI()
 end)
 
