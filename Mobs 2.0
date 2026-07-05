@@ -47,8 +47,8 @@ button.Font = Enum.Font.SourceSansBold
 button.Parent = screenGui
 
 local function UpdateUI()
-	button.Text = FarmingShards and "Farm: Enabled" or "Farm: Disabled"
-	button.BackgroundColor3 = FarmingShards and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(170, 0, 0)
+	button.Text = EnabledFarm and "Farm: Enabled" or "Farm: Disabled"
+	button.BackgroundColor3 = EnabledFarm and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(170, 0, 0)
 end
 
 UpdateUI()
@@ -160,11 +160,11 @@ button.MouseButton1Click:Connect(function()
 	if EnabledFarm then
 		game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport Area",AreaNumber)
 	end
+	UpdateUI()
 	task.wait(2)
 	if EnabledFarm == true then
 		FarmingShards = true
 	end
-	UpdateUI()
 end)
 
 while wait() do
