@@ -1,4 +1,4 @@
---V1.4
+--V1.5 Added shard average
 local Area = _G.Area or "Hellish Depths"
 local BackupArea = _G.BackupArea or "Galactic HQ"
 local Distance = _G.Distance or 7
@@ -32,7 +32,8 @@ local ActiveSword = nil
 local FarmingShards = false
 local RecentlyDisabled = false
 local playerGui = plr:WaitForChild("PlayerGui")
-
+local ShardTrackerStart
+local ShardCount 
 
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "FarmUI"
@@ -51,6 +52,10 @@ button.Parent = screenGui
 local function UpdateUI()
 	button.Text = EnabledFarm and "Farm: Enabled" or "Farm: Disabled"
 	button.BackgroundColor3 = EnabledFarm and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(170, 0, 0)
+	if EnabledFarm then
+		ShardTrackerStart = tick()
+		ShardCount = game.ReplicatedStorage.Stats[tostring(game.Players.LocalPlayer.Name)].Shards.Value
+	end
 end
 
 UpdateUI()
@@ -102,6 +107,7 @@ local function Attack()
 end
 
 local function CheckIfMobIsSafe(Mob)
+	Char.PrimaryPart.Anchored = true
 	if Mob then
 		if Mob:FindFirstChild("HP") then
 		if Mob.HP:FindFirstChild("Health") then
@@ -186,6 +192,48 @@ button.MouseButton1Click:Connect(function()
 		FarmingShards = true
 	end
 end)
+local PerSecond = tick()
+
+local function FormatNumber(num)
+	local suffixes = {
+		"",
+		"K",
+		"M",
+		"B",
+		"T",
+		"Qa",
+		"Qi",
+		"Sx",
+		"Sp",
+		"Oc",
+		"No",
+		"Dc"
+	}
+
+	local index = 1
+
+	while math.abs(num) >= 1000 and index < #suffixes do
+		num = num / 1000
+		index += 1
+	end
+
+	-- Remove unnecessary trailing zeros
+	local formatted = string.format("%.2f", num)
+	formatted = formatted:gsub("%.?0+$", "")
+
+	return formatted .. suffixes[index]
+end
+
+task.spawn(function()
+    while task.wait() do
+        if FarmingShards and (tick() - PerSecond) > 1 then
+			local SecondShards = math.floor((game.ReplicatedStorage.Stats[plr.Name].Shards.Value - ShardCount)/(tick() - ShardTrackerStart))
+            PerSecond = tick()
+            print("Average Shards [ " ..SecondShards.."/s | "..FormatNumber(SecondShards*60).."/m | "..FormatNumber(SecondShards*60*60).."/h | "..FormatNumber(SecondShards*60*60*24).."/d ]")
+        end
+    end
+end)
+
 
 while wait() do
 if FarmingShards then
@@ -200,17 +248,16 @@ for i,v in pairs(game.workspace.NPCs:GetChildren()) do
 		end
 	end
 end
-print(ActiveMobs.." | "..UnsafeMobs)
 if UnsafeMobs == ActiveMobs then
 if FarmingInMain == true then
 game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport In Base","Return")
-task.wait(2)
+task.wait(5)
 game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport Area",BackupAreaNumber)
 FarmingInMain = false
 task.wait(5)
 else
 game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport In Base","Return")
-task.wait(2)
+task.wait(5)
 game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport Area",AreaNumber)
 FarmingInMain = true
 task.wait(5)
