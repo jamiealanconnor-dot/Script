@@ -1,11 +1,17 @@
---V1.6 Added shard average fixed debounce and map falling
+--V1.7 Refresh Interval
 local Area = _G.Area or "Hellish Depths"
 local BackupArea = _G.BackupArea or "Galactic HQ"
 local Distance = _G.Distance or 7
 local SafeLavaDistance = _G.SafeLavaDistance or 15
 local MobDebounce = _G.DebounceTime or 10
+local RefreshInterval = _G.RefreshInterval or 300 
 
 
+
+
+
+local LastRefresh = tick()
+local IsRefreshing = false
 local FarmingInMain = true
 local Areas = {"Beginner's Trials","Mystical Forest","Stranded Island","Snowy Fields","Crystal Caverns","Volcanic Isles","Intraplanetarium","Ancient Mineshaft","Heavenly Gates","Galactic HQ","Hellish Depths"}
 local AreaNumber
@@ -90,6 +96,38 @@ RunService.Stepped:Connect(function()
 	end
 end)
 
+local RemoteFunction = game.ReplicatedStorage.Paper.Remotes.__remotefunction
+
+local function StopFarming()
+Char.PrimaryPart.Anchored = false
+NoClip = false
+end
+
+local function RefreshArea()
+	if IsRefreshing then
+		return
+	end
+
+	IsRefreshing = true
+	FarmingShards = false
+
+	StopFarming()
+
+	RemoteFunction:InvokeServer("Teleport In Base", "Return")
+	task.wait(5)
+
+	RemoteFunction:InvokeServer(
+		"Teleport Area",
+		FarmingInMain and AreaNumber or BackupAreaNumber
+	)
+
+	task.wait(5)
+
+	FarmingShards = true
+	IsRefreshing = false
+end
+
+
 local lastAttack = 0
 local attackCooldown = 0.05
 
@@ -131,16 +169,23 @@ local function CheckIfMobIsSafe(Mob)
 return false
 end
 
-local function StopFarming()
-Char.PrimaryPart.Anchored = false
-NoClip = false
-end
 local PreviousMobHealth
 local StartTime
 local function TpTillDead(Mob)
 	StartTime = tick()
 	PreviousMobHealth = Mob.HP.Health.Value
 	repeat
+	if not Mob
+	or not Mob.Parent
+	or not Mob:FindFirstChild("HumanoidRootPart")
+	or not Mob:FindFirstChild("HP")
+	then
+	return
+	end
+	if IsRefreshing then
+		task.wait()
+		return
+	end
 	if FarmingShards then
 	if objectsFolder:FindFirstChild("Bomb") or objectsFolder:FindFirstChild("ExplosionVFX") then
 		BombSafety = -100
@@ -233,9 +278,11 @@ task.spawn(function()
             print("Average Shards [ " ..SecondShards.."/s | "..FormatNumber(SecondShards*60).."/m | "..FormatNumber(SecondShards*60*60).."/h | "..FormatNumber(SecondShards*60*60*24).."/d ]        Running for: "..tostring(math.floor(tick() - ShardTrackerStart)).."s")
 			
 			if Char.HumanoidRootPart.Position.Y < 1 then
-				game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport In Base","Return")
-				task.wait(5)
-				game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport Area",AreaNumber)
+    		RefreshArea()
+			end
+			if tick() - LastRefresh >= RefreshInterval then
+    		LastRefresh = tick()
+    		RefreshArea()
 			end
 		end
     end
@@ -272,5 +319,4 @@ end
 end
 end
 end
-
 
