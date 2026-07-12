@@ -1,8 +1,9 @@
---V1.2
+--V1.4
 local Area = _G.Area or "Hellish Depths"
 local BackupArea = _G.BackupArea or "Galactic HQ"
 local Distance = _G.Distance or 7
-local SafeLavaDistance = _G.SafeLavaDistance or 10
+local SafeLavaDistance = _G.SafeLavaDistance or 20
+local MobDebounce = _G.DebounceTime or 10
 
 
 local FarmingInMain = true
@@ -68,7 +69,7 @@ overlapParams.FilterDescendantsInstances = {workspace.Areas[Area].Map.Decor.Dama
 
 local CheckBox = Instance.new("Part")
 CheckBox.Parent = workspace
-CheckBox.Size = Vector3.new(SafeLavaDistance,SafeLavaDistance,SafeLavaDistance)
+CheckBox.Size = Vector3.new(SafeLavaDistance,30,SafeLavaDistance)
 CheckBox.CanCollide = false
 CheckBox.Transparency = 0.5
 CheckBox.Color = Color3.new(1,1,0.2)
@@ -102,8 +103,9 @@ end
 
 local function CheckIfMobIsSafe(Mob)
 	if Mob then
-		if Mob:FindFirstChild("HP"):FindFirstChild("Health") then
-		if Mob:FindFirstChild("HP").Health.Value == 0 then
+		if Mob:FindFirstChild("HP") then
+		if Mob.HP:FindFirstChild("Health") then
+		if Mob.HP.Health.Value == 0 then
 			Mob:Destroy()
 			return false
 		end
@@ -118,15 +120,20 @@ local function CheckIfMobIsSafe(Mob)
 		end
 		end
 		end
+		end
 	end
+return false
 end
 
 local function StopFarming()
 Char.PrimaryPart.Anchored = false
 NoClip = false
 end
-
+local PreviousMobHealth
+local StartTime
 local function TpTillDead(Mob)
+	StartTime = tick()
+	PreviousMobHealth = Mob.HP.Health.Value
 	repeat
 	if FarmingShards then
 	if objectsFolder:FindFirstChild("Bomb") or objectsFolder:FindFirstChild("ExplosionVFX") then
@@ -142,6 +149,14 @@ local function TpTillDead(Mob)
 	Attack()
 	task.wait()
 	Char.PrimaryPart.Anchored = true
+	if tick() - StartTime > MobDebounce then
+		if Mob.HP.Health.Value == Mob.HP.MaxHealth.Value or Mob.HP.Health.Value == PreviousMobHealth then
+		Mob:Destroy()
+		Mob = false
+		else
+			PreviousMobHealth = Mob.HP.Health.Value
+		end
+	end
 	else
 		Mob = false
 	end
