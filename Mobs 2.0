@@ -1,4 +1,4 @@
---V1.6 Added shard average Fixed Debounce
+--V1.6 Added shard average fixed debounce and map falling
 local Area = _G.Area or "Hellish Depths"
 local BackupArea = _G.BackupArea or "Galactic HQ"
 local Distance = _G.Distance or 7
@@ -231,7 +231,13 @@ task.spawn(function()
 			local SecondShards = math.floor((game.ReplicatedStorage.Stats[plr.Name].Shards.Value - ShardCount)/(tick() - ShardTrackerStart))
             PerSecond = tick()
             print("Average Shards [ " ..SecondShards.."/s | "..FormatNumber(SecondShards*60).."/m | "..FormatNumber(SecondShards*60*60).."/h | "..FormatNumber(SecondShards*60*60*24).."/d ]        Running for: "..tostring(math.floor(tick() - ShardTrackerStart)).."s")
-        end
+			
+			if Char.HumanoidRootPart.Position.Y < 1 then
+				game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport In Base","Return")
+				task.wait(5)
+				game:GetService("ReplicatedStorage"):WaitForChild("Paper"):WaitForChild("Remotes"):WaitForChild("__remotefunction"):InvokeServer("Teleport Area",AreaNumber)
+			end
+		end
     end
 end)
 
@@ -266,3 +272,5 @@ end
 end
 end
 end
+
+
