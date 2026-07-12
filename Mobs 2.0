@@ -1,4 +1,4 @@
---V1.1
+--V1.2
 local Area = _G.Area or "Hellish Depths"
 local BackupArea = _G.BackupArea or "Galactic HQ"
 local Distance = _G.Distance or 7
@@ -102,7 +102,7 @@ end
 
 local function CheckIfMobIsSafe(Mob)
 	if Mob then
-		if Mob:FindFirstChild("HP").Health then
+		if Mob:FindFirstChild("HP"):FindFirstChild("Health") then
 		if Mob:FindFirstChild("HP").Health.Value == 0 then
 			Mob:Destroy()
 			return false
