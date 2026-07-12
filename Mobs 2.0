@@ -1,8 +1,8 @@
---V1.5 Added shard average + time
+--V1.6 Added shard average Fixed Debounce
 local Area = _G.Area or "Hellish Depths"
 local BackupArea = _G.BackupArea or "Galactic HQ"
 local Distance = _G.Distance or 7
-local SafeLavaDistance = _G.SafeLavaDistance or 20
+local SafeLavaDistance = _G.SafeLavaDistance or 15
 local MobDebounce = _G.DebounceTime or 10
 
 
@@ -159,9 +159,10 @@ local function TpTillDead(Mob)
 		if Mob.HP.Health.Value == Mob.HP.MaxHealth.Value or Mob.HP.Health.Value == PreviousMobHealth then
 		Mob:Destroy()
 		Mob = false
-		else
-			PreviousMobHealth = Mob.HP.Health.Value
+		return
 		end
+		PreviousMobHealth = Mob.HP.Health.Value
+		StartTime = tick()
 	end
 	else
 		Mob = false
