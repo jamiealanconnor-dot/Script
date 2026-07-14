@@ -1,4 +1,4 @@
---V1.7 Refresh Interval
+--V1.8 Stuck mobs
 local Area = _G.Area or "Hellish Depths"
 local BackupArea = _G.BackupArea or "Galactic HQ"
 local Distance = _G.Distance or 7
@@ -173,6 +173,7 @@ local PreviousMobHealth
 local StartTime
 local function TpTillDead(Mob)
 	StartTime = tick()
+	
 	PreviousMobHealth = Mob.HP.Health.Value
 	repeat
 	if not Mob
@@ -200,14 +201,16 @@ local function TpTillDead(Mob)
 	Attack()
 	task.wait()
 	Char.PrimaryPart.Anchored = true
-	if tick() - StartTime > MobDebounce then
-		if Mob.HP.Health.Value == Mob.HP.MaxHealth.Value or Mob.HP.Health.Value == PreviousMobHealth then
-		Mob:Destroy()
-		Mob = false
-		return
-		end
-		PreviousMobHealth = Mob.HP.Health.Value
-		StartTime = tick()
+	if Mob:FindFirstChild("HP") then
+	local CurrentHealth = Mob.HP.Health.Value
+	if CurrentHealth ~= PreviousMobHealth then
+	PreviousMobHealth = CurrentHealth
+	StartTime = tick()
+	elseif tick() - StartTime >= MobDebounce then
+	print("Destroying stuck mob:", Mob.Name)
+	Mob:Destroy()
+	return
+	end
 	end
 	else
 		Mob = false
