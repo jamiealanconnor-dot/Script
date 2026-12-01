@@ -1,0 +1,1294 @@
+--[[
+    SWORD SCANNER v0.1
+    UI:
+    - Clean Dashboard
+    - Two-column enchantment editor
+    - Individual loadout cards
+    - Enable / Disable / Delete
+    - Animated minimise / restore
+    - Draggable window
+
+    SYSTEM:
+    - JSON loadout storage
+    - Four enchantment slots
+    - Partial matching
+    - Duplicate enchantment support
+    - RichText parsing
+    - Once-per-sword detection
+    - OnSwordFound callback
+]]
+
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local ConfigFile = "SwordScanner_Loadouts.json"
+local ScanInterval = 0.5
+local Loadouts = {}
+local SeenSwords = {}
+local CheckedSwords = {}
+local FileSupported =
+    type(readfile) == "function"
+    and type(writefile) == "function"
+
+local Theme = {
+    Background = Color3.fromRGB(23, 24, 33),
+    Header = Color3.fromRGB(30, 31, 43),
+    Panel = Color3.fromRGB(39, 41, 56),
+    Input = Color3.fromRGB(27, 29, 41),
+    Card = Color3.fromRGB(45, 47, 63),
+    Text = Color3.fromRGB(240, 241, 248),
+    Secondary = Color3.fromRGB(165, 168, 185),
+    Muted = Color3.fromRGB(125, 130, 150),
+    Blue = Color3.fromRGB(73, 139, 220),
+    Green = Color3.fromRGB(49, 143, 91),
+    GreenLight = Color3.fromRGB(95, 213, 145),
+    Red = Color3.fromRGB(155, 65, 76),
+    Border = Color3.fromRGB(62, 65, 83)
+}
+
+local FileManager = {}
+
+function FileManager.Save()
+    if not FileSupported then
+        return false
+    end
+    local success, err = pcall(function()
+        writefile(
+            ConfigFile,
+            HttpService:JSONEncode({
+                Version = 1,
+                Loadouts = Loadouts
+            })
+        )
+    end)
+    if not success then
+        warn("[SwordScanner] Save failed:", err)
+    end
+    return success
+end
+
+function FileManager.Load()
+    if not FileSupported then
+        warn("[SwordScanner] File APIs unavailable")
+        return
+    end
+    if type(isfile) == "function" and not isfile(ConfigFile) then
+        return
+    end
+    local success, result = pcall(function()
+        return HttpService:JSONDecode(readfile(ConfigFile))
+    end)
+    if success
+    and type(result) == "table"
+    and type(result.Loadouts) == "table" then
+        Loadouts = result.Loadouts
+        for i = #Loadouts, 1, -1 do
+            local item = Loadouts[i]
+            if type(item) ~= "table"
+            or type(item.Name) ~= "string"
+            or type(item.Enchants) ~= "table"
+            or #item.Enchants > 4 then
+                table.remove(Loadouts, i)
+            else
+                item.Enabled = item.Enabled == true
+                for j = #item.Enchants, 1, -1 do
+                    if type(item.Enchants[j]) ~= "string" then
+                        table.remove(item.Enchants, j)
+                    end
+                end
+            end
+        end
+    elseif not success then
+        warn("[SwordScanner] Load failed:", result)
+    end
+end
+FileManager.Load()
+
+local EnchantNames = {}
+local EnchantColors = {}
+do
+    local success, enchantData = pcall(function()
+        local replicatedStorage = game:GetService("ReplicatedStorage")
+        local tables = replicatedStorage:WaitForChild("Tables")
+        local enchantModule = tables:WaitForChild("Enchant")
+        return require(enchantModule)
+    end)
+    if success and type(enchantData) == "table" then
+        for _, entry in pairs(enchantData) do
+            if type(entry) == "table"
+            and type(entry.Name) == "string"
+            and entry.Name ~= ""
+            and entry.Name ~= "Unknown" then
+                table.insert(EnchantNames, entry.Name)
+                if typeof(entry.Color) == "Color3" then
+                    EnchantColors[entry.Name:lower()] = entry.Color
+                end
+            end
+        end
+        table.sort(EnchantNames, function(a, b)
+            return a:lower() < b:lower()
+        end)
+        print("[SwordScanner] Loaded enchantment names:", #EnchantNames)
+    else
+        warn("[SwordScanner] Could not load ReplicatedStorage.Tables.Enchant:", enchantData)
+    end
+end
+
+local function GetEnchantColor(name)
+    return EnchantColors[tostring(name):lower()] or Color3.fromRGB(240, 241, 248)
+end
+
+
+local function GetCounts(enchantments)
+    local counts = {}
+    for _, enchant in ipairs(enchantments) do
+        counts[enchant] = (counts[enchant] or 0) + 1
+    end
+    return counts
+end
+
+local function GetKnownEnchants()
+    -- Fall back to saved loadouts if the module could not be read.
+    local known = {}
+    if #EnchantNames > 0 then
+        for _, enchant in ipairs(EnchantNames) do
+            table.insert(known, enchant)
+        end
+    else
+        for _, loadout in ipairs(Loadouts) do
+            for _, enchant in ipairs(loadout.Enchants) do
+                if type(enchant) == "string"
+                and enchant ~= ""
+                and not table.find(known, enchant) then
+                    table.insert(known, enchant)
+                end
+            end
+        end
+    end
+    -- Check longer names before shorter names.
+    table.sort(known, function(a, b)
+        return #a > #b
+    end)
+    return known
+end
+
+local function GetEnchant(label, knownEnchants)
+    if not label then
+        return "None"
+    end
+    local text = label.Text or ""
+    -- Strip RichText formatting
+    text = text:gsub("<[^>]*>", "")
+    text = text:match("^%s*(.-)%s*$")
+    if text == "" or text:lower() == "none" then
+        return "None"
+    end
+    -- Match the enchantment name, ignoring upgrade levels
+    for _, enchant in ipairs(knownEnchants) do
+        if text:sub(1, #enchant) == enchant then
+            local nextChar = text:sub(#enchant + 1, #enchant + 1)
+            if nextChar == ""
+            or nextChar:match("%s")
+            or nextChar == "+"
+            or nextChar:match("%d") then
+                return enchant
+            end
+        end
+    end
+    return text
+end
+
+local function MatchesLoadout(actual, wanted)
+    local actualCounts = GetCounts(actual)
+    local wantedCounts = GetCounts(wanted)
+    -- Partial matching
+    for enchant, amount in pairs(wantedCounts) do
+        if (actualCounts[enchant] or 0) < amount then
+            return false
+        end
+    end
+    return true
+end
+
+
+local function GetSword(swordBox)
+    local swordsFolder = workspace:FindFirstChild("Swords")
+    if not swordsFolder then
+        return nil
+    end
+    local swordID = swordBox.Name:match("^SwordBox_(.+)$")
+    if not swordID then
+        return nil
+    end
+    return swordsFolder:FindFirstChild(swordID)
+end
+
+
+local function OnSwordFound(
+    sword,
+    swordBox,
+    info,
+    enchants,
+    matchedLoadouts
+)
+local remote = game:GetService("ReplicatedStorage").Paper.Remotes.__remoteevent
+remote:FireServer("Click Pickup", sword.Name)
+end
+
+local Scanner = {
+    Running = false,
+    Checked = 0,
+    Found = 0
+}
+
+function Scanner.GetEnabledLoadouts()
+    local enabled = {}
+    for _, loadout in ipairs(Loadouts) do
+        if loadout.Enabled then
+            table.insert(enabled, loadout)
+        end
+    end
+    return enabled
+end
+-- Returns a set of sword IDs currently present in the player's Selling area.
+
+local function GetSellingSwordIDs()
+    local swordPlaces = workspace:FindFirstChild("SwordPlaces")
+    if not swordPlaces then
+        return {}
+    end
+    local playerPlace = swordPlaces:FindFirstChild(LocalPlayer.Name)
+    if not playerPlace then
+        return {}
+    end
+    local anchor = playerPlace:FindFirstChild("Anchor")
+    if not anchor then
+        return {}
+    end
+    local selling = anchor:FindFirstChild("Selling")
+    if not selling then
+        return {}
+    end
+    local sellingIDs = {}
+    for _, item in ipairs(selling:GetChildren()) do
+        sellingIDs[item.Name] = true
+    end
+    return sellingIDs
+end
+
+function Scanner.Scan()
+    local enabledLoadouts = Scanner.GetEnabledLoadouts()
+    if #enabledLoadouts == 0 then
+        return
+    end
+    -- Only scan swords whose IDs are currently listed in Selling.
+    local sellingIDs = GetSellingSwordIDs()
+    if next(sellingIDs) == nil then
+        return
+    end
+    -- Forget IDs that are no longer in Selling. This affects the unique
+    -- match counter only; it does not control the retry behaviour.
+    for swordID in pairs(SeenSwords) do
+        if not sellingIDs[swordID] then
+            SeenSwords[swordID] = nil
+        end
+    end
+    local knownEnchants = GetKnownEnchants()
+    for _, swordBox in ipairs(PlayerGui:GetChildren()) do
+        local swordID = swordBox.Name:match("^SwordBox_(.+)$")
+        if not swordID or not sellingIDs[swordID] then
+            continue
+        end
+        local info = swordBox:FindFirstChild("ItemInfo")
+        if not info then
+            continue
+        end
+        local folder = info:FindFirstChild("Enchants")
+        if not folder then
+            continue
+        end
+        -- Count only swords that pass the Selling Area ID filter.
+        if not CheckedSwords[swordBox.Name] then
+            CheckedSwords[swordBox.Name] = true
+            Scanner.Checked += 1
+        end
+        -- Read all four enchantment slots.
+        local enchants = {}
+        for i = 1, 4 do
+            local label = folder:FindFirstChild("Enchant" .. i)
+            enchants[i] = GetEnchant(label, knownEnchants)
+        end
+        -- Find matching enabled loadouts.
+        local matchedLoadouts = {}
+        for _, loadout in ipairs(enabledLoadouts) do
+            if MatchesLoadout(enchants, loadout.Enchants) then
+                table.insert(matchedLoadouts, loadout.Name)
+            end
+        end
+        if #matchedLoadouts == 0 then
+            continue
+        end
+        local sword = GetSword(swordBox)
+
+        if not sword then
+            continue
+        end
+        local swordKey = swordID
+
+        if not SeenSwords[swordKey] then
+            SeenSwords[swordKey] = true
+            Scanner.Found += 1
+        end
+
+        local success, err = pcall(function()
+            OnSwordFound(
+                sword,
+                swordBox,
+                info,
+                enchants,
+                matchedLoadouts
+            )
+        end)
+        if not success then
+            warn("[SwordScanner] Callback error:", err)
+        end
+    end
+end
+
+
+
+local function Create(class, properties, parent)
+    local object = Instance.new(class)
+    for property, value in pairs(properties or {}) do
+        object[property] = value
+    end
+    object.Parent = parent
+    return object
+end
+
+local function Corner(parent, radius)
+    Create("UICorner", {
+        CornerRadius = UDim.new(0, radius or 8)
+    }, parent)
+end
+
+local function Stroke(parent, color, thickness)
+    Create("UIStroke", {
+        Color = color or Theme.Border,
+        Thickness = thickness or 1,
+        Transparency = 0
+    }, parent)
+end
+
+local function Label(parent, text, size, position, textSize, color)
+    return Create("TextLabel", {
+        BackgroundTransparency = 1,
+        Text = text,
+        TextColor3 = color or Theme.Text,
+        Font = Enum.Font.Gotham,
+        TextSize = textSize or 13,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        Size = size,
+        Position = position
+    }, parent)
+end
+
+local function Button(parent, text, size, position, color)
+    local button = Create("TextButton", {
+        Size = size,
+        Position = position,
+        BackgroundColor3 = color or Theme.Panel,
+        Text = text,
+        TextColor3 = Theme.Text,
+        Font = Enum.Font.GothamSemibold,
+        TextSize = 12,
+        AutoButtonColor = true,
+        BorderSizePixel = 0
+    }, parent)
+    Corner(button, 7)
+    return button
+end
+
+local function TextInput(parent, placeholder, size, position)
+    local input = Create("TextBox", {
+        Size = size,
+        Position = position,
+        BackgroundColor3 = Theme.Input,
+        TextColor3 = Theme.Text,
+        PlaceholderColor3 = Theme.Muted,
+        PlaceholderText = placeholder,
+        Text = "",
+        Font = Enum.Font.Gotham,
+        TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ClearTextOnFocus = false,
+        BorderSizePixel = 0
+    }, parent)
+    Corner(input, 7)
+    Stroke(input, Theme.Border)
+    Create("UIPadding", {
+        PaddingLeft = UDim.new(0, 11),
+        PaddingRight = UDim.new(0, 8)
+    }, input)
+    return input
+end
+
+
+
+local function EditDistance(a, b)
+    a = a:lower()
+    b = b:lower()
+    local previous = {}
+    for j = 0, #b do
+        previous[j] = j
+    end
+    for i = 1, #a do
+        local current = {[0] = i}
+        for j = 1, #b do
+            local cost = a:sub(i, i) == b:sub(j, j) and 0 or 1
+            current[j] = math.min(
+                previous[j] + 1,
+                current[j - 1] + 1,
+                previous[j - 1] + cost
+            )
+        end
+        previous = current
+    end
+    return previous[#b]
+end
+
+local function GetEnchantSuggestions(query)
+    query = query:match("^%s*(.-)%s*$") or ""
+    if query == "" then
+        return {}
+    end
+    local lowerQuery = query:lower()
+    local prefixMatches = {}
+    local containsMatches = {}
+    local fuzzyMatches = {}
+    for _, enchant in ipairs(EnchantNames) do
+        local lowerName = enchant:lower()
+        if lowerName:sub(1, #lowerQuery) == lowerQuery then
+            table.insert(prefixMatches, enchant)
+        elseif lowerName:find(lowerQuery, 1, true) then
+            table.insert(containsMatches, enchant)
+        else
+            local distance = EditDistance(lowerQuery, lowerName)
+            local allowedDistance = #lowerQuery <= 5 and 1 or 2
+            if distance <= allowedDistance then
+                table.insert(fuzzyMatches, {
+                    Name = enchant,
+                    Distance = distance
+                })
+            end
+        end
+    end
+    table.sort(fuzzyMatches, function(a, b)
+        if a.Distance == b.Distance then
+            return a.Name < b.Name
+        end
+        return a.Distance < b.Distance
+    end)
+    local results = {}
+    local seen = {}
+
+    local function add(name)
+        if not seen[name] and #results < 5 then
+            seen[name] = true
+            table.insert(results, name)
+        end
+    end
+    for _, name in ipairs(prefixMatches) do
+        add(name)
+    end
+    for _, name in ipairs(containsMatches) do
+        add(name)
+    end
+    for _, item in ipairs(fuzzyMatches) do
+        add(item.Name)
+    end
+    return results
+end
+
+
+local Parent
+if type(gethui) == "function" then
+    Parent = gethui()
+else
+    Parent = game:GetService("CoreGui")
+end
+local Existing = Parent:FindFirstChild("SwordScanner")
+if Existing then
+    Existing:Destroy()
+end
+local Screen = Create("ScreenGui", {
+    Name = "SwordScanner",
+    ResetOnSpawn = false,
+    DisplayOrder = 1000,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+}, Parent)
+local Main = Create("Frame", {
+    Name = "Main",
+    Size = UDim2.fromOffset(520, 740),
+    Position = UDim2.new(0.5, -260, 0.5, -340),
+    BackgroundColor3 = Theme.Background,
+    BorderSizePixel = 0,
+    ClipsDescendants = true
+}, Screen)
+Corner(Main, 12)
+Stroke(Main, Theme.Border)
+
+
+local TopBar = Create("Frame", {
+    Size = UDim2.new(1, 0, 0, 58),
+    BackgroundColor3 = Theme.Header,
+    BorderSizePixel = 0,
+    ZIndex = 5
+}, Main)
+Corner(TopBar, 12)
+local Title = Label(
+    TopBar,
+    "SWORD SCANNER",
+    UDim2.fromOffset(270, 24),
+    UDim2.fromOffset(17, 6),
+    17
+)
+Title.Font = Enum.Font.GothamBold
+Title.ZIndex = 6
+local Subtitle = Label(
+    TopBar,
+    "LOADOUT MANAGER / V0.5",
+    UDim2.fromOffset(270, 18),
+    UDim2.fromOffset(18, 31),
+    10,
+    Theme.Secondary
+)
+Subtitle.ZIndex = 6
+local MinimizeButton = Button(
+    TopBar,
+    "—",
+    UDim2.fromOffset(30, 30),
+    UDim2.new(1, -77, 0, 14),
+    Theme.Panel
+)
+MinimizeButton.ZIndex = 7
+MinimizeButton.TextSize = 16
+local CloseButton = Button(
+    TopBar,
+    "X",
+    UDim2.fromOffset(30, 30),
+    UDim2.new(1, -39, 0, 14),
+    Theme.Red
+)
+CloseButton.ZIndex = 7
+
+
+local Dragging = false
+local DragStart
+local StartPosition
+TopBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        Dragging = true
+        DragStart = input.Position
+        StartPosition = Main.Position
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if Dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - DragStart
+        Main.Position = UDim2.new(
+            StartPosition.X.Scale,
+            StartPosition.X.Offset + delta.X,
+            StartPosition.Y.Scale,
+            StartPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        Dragging = false
+    end
+end)
+
+local Body = Create("CanvasGroup", {
+    Name = "Body",
+    Size = UDim2.new(1, 0, 1, -58),
+    Position = UDim2.fromOffset(0, 58),
+    BackgroundTransparency = 1,
+    GroupTransparency = 0
+}, Main)
+
+
+local HideAllSuggestions -- forward declaration; assigned later in the autocomplete section
+local Minimized = false
+local Animating = false
+local ExpandedSize = UDim2.fromOffset(520, 740)
+local MinimizedSize = UDim2.fromOffset(360, 58)
+
+local function ToggleMinimize()
+    if Animating then
+        return
+    end
+    HideAllSuggestions()
+    Animating = true
+    if not Minimized then
+        local bodyTween = TweenService:Create(
+            Body,
+            TweenInfo.new(
+                0.32,
+                Enum.EasingStyle.Quint,
+                Enum.EasingDirection.InOut
+            ),
+            {
+                Position = UDim2.new(0, 0, 0, -622),
+                GroupTransparency = 1
+            }
+        )
+        bodyTween:Play()
+        bodyTween.Completed:Wait()
+        local sizeTween = TweenService:Create(
+            Main,
+            TweenInfo.new(
+                0.3,
+                Enum.EasingStyle.Quint,
+                Enum.EasingDirection.InOut
+            ),
+            {
+                Size = MinimizedSize
+            }
+        )
+        sizeTween:Play()
+        sizeTween.Completed:Wait()
+        Minimized = true
+        MinimizeButton.Text = "□"
+    else
+        local sizeTween = TweenService:Create(
+            Main,
+            TweenInfo.new(
+                0.3,
+                Enum.EasingStyle.Quint,
+                Enum.EasingDirection.InOut
+            ),
+            {
+                Size = ExpandedSize
+            }
+        )
+        sizeTween:Play()
+        sizeTween.Completed:Wait()
+        Body.Position = UDim2.new(0, 0, 0, -622)
+        Body.GroupTransparency = 1
+        local bodyTween = TweenService:Create(
+            Body,
+            TweenInfo.new(
+                0.35,
+                Enum.EasingStyle.Quint,
+                Enum.EasingDirection.Out
+            ),
+            {
+                Position = UDim2.fromOffset(0, 58),
+                GroupTransparency = 0
+            }
+        )
+        bodyTween:Play()
+        bodyTween.Completed:Wait()
+        Minimized = false
+        MinimizeButton.Text = "—"
+    end
+    Animating = false
+end
+MinimizeButton.MouseButton1Click:Connect(ToggleMinimize)
+CloseButton.MouseButton1Click:Connect(function()
+    Screen:Destroy()
+end)
+
+local Editor = Create("Frame", {
+    Size = UDim2.new(1, -24, 0, 330),
+    Position = UDim2.fromOffset(12, 8),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0
+}, Body)
+Corner(Editor, 10)
+Stroke(Editor, Theme.Border)
+local EditorIcon = Label(
+    Editor,
+    "+",
+    UDim2.fromOffset(26, 26),
+    UDim2.fromOffset(15, 12),
+    22,
+    Theme.Blue
+)
+local EditorTitle = Label(
+    Editor,
+    "Create a new loadout",
+    UDim2.fromOffset(400, 24),
+    UDim2.fromOffset(43, 12),
+    16
+)
+EditorTitle.Font = Enum.Font.GothamBold
+Label(
+    Editor,
+    "Save an enchantment combination for the scanner to search for.",
+    UDim2.new(1, -30, 0, 20),
+    UDim2.fromOffset(15, 40),
+    11,
+    Theme.Secondary
+)
+-- Name
+Label(
+    Editor,
+    "LOADOUT NAME",
+    UDim2.fromOffset(180, 18),
+    UDim2.fromOffset(15, 67),
+    10,
+    Theme.Secondary
+)
+local NameInput = TextInput(
+    Editor,
+    "e.g. Fortune Hunter",
+    UDim2.new(1, -30, 0, 36),
+    UDim2.fromOffset(15, 87)
+)
+-- Enchantment heading
+Label(
+    Editor,
+    "ENCHANTMENTS",
+    UDim2.fromOffset(180, 18),
+    UDim2.fromOffset(15, 133),
+    10,
+    Theme.Secondary
+)
+Label(
+    Editor,
+    "Up to four enchantments. Empty slots are ignored.",
+    UDim2.new(1, -30, 0, 18),
+    UDim2.fromOffset(15, 151),
+    10,
+    Theme.Muted
+)
+local EnchantInputs = {}
+local SuggestionFrames = {}
+local SuggestionButtons = {}
+local ActiveSuggestionInput = nil
+
+local function HideSuggestions(input)
+    local frame = SuggestionFrames[input]
+    if frame then
+        frame.Visible = false
+    end
+end
+HideAllSuggestions = function()
+    for _, frame in pairs(SuggestionFrames) do
+        frame.Visible = false
+    end
+    ActiveSuggestionInput = nil
+end
+
+local function SelectSuggestion(input, value)
+    input.Text = value
+    input.TextColor3 = GetEnchantColor(value)
+    input.CursorPosition = #value + 1
+    HideAllSuggestions()
+    input:ReleaseFocus(false)
+end
+
+local function RefreshSuggestions(input)
+    local frame = SuggestionFrames[input]
+    if not frame then
+        return
+    end
+    local query = input.Text
+    local suggestions = GetEnchantSuggestions(query)
+    for _, child in ipairs(frame:GetChildren()) do
+        if child:IsA("GuiObject") then
+            child:Destroy()
+        end
+    end
+    if query:match("^%s*$") or #suggestions == 0 then
+        frame.Visible = false
+        return
+    end
+    ActiveSuggestionInput = input
+    frame.Position = UDim2.fromOffset(
+        input.AbsolutePosition.X,
+        input.AbsolutePosition.Y + input.AbsoluteSize.Y + 4
+    )
+    frame.Size = UDim2.fromOffset(input.AbsoluteSize.X, #suggestions * 31 + 8)
+    frame.Visible = true
+    for index, enchant in ipairs(suggestions) do
+        local color = GetEnchantColor(enchant)
+        local suggestion = Create("TextButton", {
+            Size = UDim2.new(1, -8, 0, 27),
+            Position = UDim2.fromOffset(4, 4 + (index - 1) * 31),
+            BackgroundColor3 = index == 1
+                and Color3.fromRGB(54, 65, 91)
+                or Theme.Card,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = true,
+            Active = true,
+            Selectable = true,
+            ZIndex = 1002
+        }, frame)
+        Corner(suggestion, 5)
+        local swatch = Create("Frame", {
+            Size = UDim2.fromOffset(5, 17),
+            Position = UDim2.fromOffset(8, 5),
+            BackgroundColor3 = color,
+            BorderSizePixel = 0,
+            ZIndex = 1003
+        }, suggestion)
+        Corner(swatch, 3)
+        Label(
+            suggestion,
+            enchant,
+            UDim2.new(1, -30, 1, 0),
+            UDim2.fromOffset(22, 0),
+            12,
+            color
+        ).ZIndex = 1003
+        local selected = false
+
+        local function choose()
+            if selected then
+                return
+            end
+            selected = true
+            SelectSuggestion(input, enchant)
+        end
+        suggestion.Activated:Connect(choose)
+        suggestion.InputBegan:Connect(function(userInput)
+            if userInput.UserInputType == Enum.UserInputType.MouseButton1
+            or userInput.UserInputType == Enum.UserInputType.Touch then
+                choose()
+            end
+        end)
+    end
+end
+for i = 1, 4 do
+    local column = (i - 1) % 2
+    local row = math.floor((i - 1) / 2)
+    local x = 15 + column * 246
+    local y = 176 + row * 52
+    Label(
+        Editor,
+        "SLOT " .. i,
+        UDim2.fromOffset(220, 15),
+        UDim2.fromOffset(x, y),
+        10,
+        Theme.Secondary
+    )
+    local input = TextInput(
+        Editor,
+        "Enter enchantment...",
+        UDim2.fromOffset(234, 33),
+        UDim2.fromOffset(x, y + 17)
+    )
+    input.ZIndex = 20
+    EnchantInputs[i] = input
+    local suggestionFrame = Create("Frame", {
+        Name = "Suggestions_" .. i,
+        Size = UDim2.fromOffset(234, 0),
+        Position = UDim2.fromOffset(0, 0),
+        BackgroundColor3 = Theme.Header,
+        BorderSizePixel = 0,
+        Visible = false,
+        Active = true,
+        ZIndex = 1001
+    }, Screen)
+    Corner(suggestionFrame, 7)
+    Stroke(suggestionFrame, Theme.Border)
+    SuggestionFrames[input] = suggestionFrame
+    input:GetPropertyChangedSignal("Text"):Connect(function()
+        local typed = input.Text:match("^%s*(.-)%s*$")
+        local exactName = nil
+        for _, officialName in ipairs(EnchantNames) do
+            if typed ~= "" and typed:lower() == officialName:lower() then
+                exactName = officialName
+                break
+            end
+        end
+        input.TextColor3 = exactName and GetEnchantColor(exactName) or Theme.Text
+        if input:IsFocused() then
+            RefreshSuggestions(input)
+        end
+    end)
+    input.Focused:Connect(function()
+        RefreshSuggestions(input)
+    end)
+    input.FocusLost:Connect(function(enterPressed)
+        local suggestions = GetEnchantSuggestions(input.Text)
+        if enterPressed and #suggestions > 0 then
+            SelectSuggestion(input, suggestions[1])
+        else
+            task.delay(0.2, function()
+                if not input:IsFocused() then
+                    HideSuggestions(input)
+                end
+            end)
+            -- Normalise exact matches and apply the official module colour.
+            local typed = input.Text:match("^%s*(.-)%s*$")
+            if typed ~= "" then
+                for _, officialName in ipairs(EnchantNames) do
+                    if typed:lower() == officialName:lower() then
+                        input.Text = officialName
+                        input.TextColor3 = GetEnchantColor(officialName)
+                        break
+                    end
+                end
+            end
+        end
+    end)
+end
+
+Editor.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        task.defer(function()
+            if not ActiveSuggestionInput or not ActiveSuggestionInput:IsFocused() then
+                HideAllSuggestions()
+            end
+        end)
+    end
+end)
+-- Save button
+local SaveButton = Button(
+    Editor,
+    "SAVE LOADOUT",
+    UDim2.new(1, -30, 0, 36),
+    UDim2.fromOffset(15, 285),
+    Theme.Green
+)
+SaveButton.Font = Enum.Font.GothamBold
+
+local SectionTitle = Label(
+    Body,
+    "Your saved loadouts",
+    UDim2.fromOffset(280, 26),
+    UDim2.fromOffset(15, 350),
+    16
+)
+SectionTitle.Font = Enum.Font.GothamBold
+local CountLabel = Label(
+    Body,
+    "0 SAVED",
+    UDim2.fromOffset(180, 24),
+    UDim2.new(1, -195, 0, 351),
+    10,
+    Theme.Secondary
+)
+CountLabel.TextXAlignment = Enum.TextXAlignment.Right
+local List = Create("ScrollingFrame", {
+    Size = UDim2.new(1, -24, 0, 160),
+    Position = UDim2.fromOffset(12, 382),
+    BackgroundColor3 = Theme.Header,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 4,
+    ScrollBarImageColor3 = Theme.Muted,
+    CanvasSize = UDim2.new(0, 0, 0, 0)
+}, Body)
+Corner(List, 9)
+local ListLayout = Create("UIListLayout", {
+    Padding = UDim.new(0, 8),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, List)
+Create("UIPadding", {
+    PaddingTop = UDim.new(0, 9),
+    PaddingBottom = UDim.new(0, 9),
+    PaddingLeft = UDim.new(0, 9),
+    PaddingRight = UDim.new(0, 9)
+}, List)
+ListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    List.CanvasSize = UDim2.new(
+        0, 0, 0,
+        ListLayout.AbsoluteContentSize.Y + 18
+    )
+end)
+
+local EmptyMessage = Label(
+    List,
+    "No loadouts saved yet. Create one above!",
+    UDim2.new(1, -20, 0, 50),
+    UDim2.fromOffset(10, 10),
+    12,
+    Theme.Muted
+)
+EmptyMessage.TextXAlignment = Enum.TextXAlignment.Center
+
+local StatsPanel = Create("Frame", {
+    Size = UDim2.new(1, -24, 0, 90),
+    Position = UDim2.fromOffset(12, 554),
+    BackgroundColor3 = Color3.fromRGB(32, 42, 48),
+    BorderSizePixel = 0
+}, Body)
+Corner(StatsPanel, 9)
+Stroke(StatsPanel, Color3.fromRGB(54, 75, 82))
+Label(
+    StatsPanel,
+    "SCANNER ACTIVITY",
+    UDim2.fromOffset(200, 20),
+    UDim2.fromOffset(13, 7),
+    11,
+    Theme.Secondary
+).Font = Enum.Font.GothamBold
+
+local function CreateStat(title, x, editable)
+    local container = Create("Frame", {
+        Size = UDim2.new(0.333, -7, 0, 50),
+        Position = UDim2.fromOffset(x, 32),
+        BackgroundTransparency = 1
+    }, StatsPanel)
+    local value
+    if editable then
+        value = Create("TextBox", {
+            Size = UDim2.new(1, 0, 0, 27),
+            Position = UDim2.fromOffset(0, 0),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ClearTextOnFocus = false,
+            Text = tostring(ScanInterval) .. "s",
+            TextColor3 = Theme.Text,
+            PlaceholderColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 21,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            TextEditable = true
+        }, container)
+    else
+        value = Label(
+            container,
+            "0",
+            UDim2.new(1, 0, 0, 27),
+            UDim2.fromOffset(0, 0),
+            21,
+            Theme.Text
+        )
+        value.Font = Enum.Font.GothamBold
+    end
+    local caption = Label(
+        container,
+        title,
+        UDim2.new(1, 0, 0, 17),
+        UDim2.fromOffset(0, 27),
+        10,
+        Theme.Secondary
+    )
+    return value
+end
+local CheckedValue = CreateStat("SWORDS CHECKED", 13)
+local FoundValue = CreateStat("MATCHES FOUND", 174)
+local IntervalValue = CreateStat("SCAN INTERVAL", 335, true)
+
+local function CommitScanInterval()
+    local raw = IntervalValue.Text:gsub("[sS]", "")
+    raw = raw:match("^%s*(.-)%s*$")
+    local requested = tonumber(raw)
+    if not requested or requested ~= requested then
+        IntervalValue.Text = tostring(ScanInterval) .. "s"
+        return
+    end
+    -- Keep the interval practical and prevent zero/negative wait times.
+    ScanInterval = math.floor(math.clamp(requested, 0.1, 60) * 100 + 0.5) / 100
+    IntervalValue.Text = tostring(ScanInterval) .. "s"
+    print("[SwordScanner] Scan interval updated:", ScanInterval)
+end
+IntervalValue.FocusLost:Connect(CommitScanInterval)
+local Status = Label(
+    Body,
+    "● SCANNER INITIALISING",
+    UDim2.new(1, -24, 0, 18),
+    UDim2.fromOffset(14, 654),
+    10,
+    Theme.GreenLight
+)
+
+
+local LoadoutManager = {}
+
+function LoadoutManager.Refresh()
+    for _, child in ipairs(List:GetChildren()) do
+        if child:IsA("Frame") then
+            child:Destroy()
+        end
+    end
+    local enabledCount = 0
+    EmptyMessage.Visible = #Loadouts == 0
+    for index, loadout in ipairs(Loadouts) do
+        if loadout.Enabled then
+            enabledCount += 1
+        end
+        -- Individual loadout card
+        local Card = Create("Frame", {
+            Name = "Loadout_" .. index,
+            Size = UDim2.new(1, -4, 0, 82),
+            BackgroundColor3 = Theme.Card,
+            BorderSizePixel = 0,
+            LayoutOrder = index
+        }, List)
+        Corner(Card, 8)
+        Stroke(
+            Card,
+            loadout.Enabled
+                and Theme.GreenLight
+                or Theme.Border
+        )
+        -- Name
+        local Name = Label(
+            Card,
+            loadout.Name,
+            UDim2.new(1, -115, 0, 22),
+            UDim2.fromOffset(12, 7),
+            14
+        )
+        Name.Font = Enum.Font.GothamBold
+        -- Enabled badge
+        local Badge = Create("TextLabel", {
+            Size = UDim2.fromOffset(80, 21),
+            Position = UDim2.new(1, -92, 0, 8),
+            BackgroundColor3 = loadout.Enabled
+                and Color3.fromRGB(40, 105, 71)
+                or Color3.fromRGB(105, 48, 57),
+            Text = loadout.Enabled and "ENABLED" or "DISABLED",
+            TextColor3 = loadout.Enabled
+                and Color3.fromRGB(145, 255, 190)
+                or Color3.fromRGB(255, 165, 170),
+            Font = Enum.Font.GothamBold,
+            TextSize = 9,
+            BorderSizePixel = 0
+        }, Card)
+        Corner(Badge, 5)
+        -- Enchantments
+        local EnchantText = Label(
+            Card,
+            table.concat(loadout.Enchants, "  ·  "),
+            UDim2.new(1, -20, 0, 17),
+            UDim2.fromOffset(12, 33),
+            11,
+            Theme.Secondary
+        )
+        -- Toggle
+        local Toggle = Button(
+            Card,
+            loadout.Enabled and "DISABLE" or "ENABLE",
+            UDim2.new(0.6, -61, 0, 25),
+            UDim2.fromOffset(12, 53),
+            loadout.Enabled
+                and Theme.Green
+                or Color3.fromRGB(68, 75, 96)
+        )
+        Toggle.TextSize = 10
+        -- Delete
+        local Delete = Button(
+            Card,
+            "DELETE",
+            UDim2.fromOffset(200, 25),
+            UDim2.new(0.7, -77, 0, 53),
+            Theme.Red
+        )
+        Delete.TextSize = 10
+        Toggle.MouseButton1Click:Connect(function()
+            loadout.Enabled = not loadout.Enabled
+            FileManager.Save()
+            LoadoutManager.Refresh()
+        end)
+        Delete.MouseButton1Click:Connect(function()
+            table.remove(Loadouts, index)
+            FileManager.Save()
+            LoadoutManager.Refresh()
+        end)
+    end
+    CountLabel.Text = #Loadouts .. " SAVED  ·  "
+        .. enabledCount .. " ENABLED"
+end
+
+SaveButton.MouseButton1Click:Connect(function()
+    local name = NameInput.Text:match("^%s*(.-)%s*$")
+    if name == "" then
+        Status.Text = "● PLEASE ENTER A LOADOUT NAME"
+        Status.TextColor3 = Color3.fromRGB(255, 150, 150)
+        return
+    end
+    local enchants = {}
+    for _, input in ipairs(EnchantInputs) do
+        local value = input.Text:match("^%s*(.-)%s*$")
+        if value ~= "" and value:lower() ~= "none" then
+            table.insert(enchants, value)
+        end
+    end
+    if #enchants == 0 then
+        Status.Text = "● ENTER AT LEAST ONE ENCHANTMENT"
+        Status.TextColor3 = Color3.fromRGB(255, 150, 150)
+        return
+    end
+    table.insert(Loadouts, {
+        Name = name,
+        Enchants = enchants,
+        Enabled = true
+    })
+    local saved = FileManager.Save()
+    LoadoutManager.Refresh()
+    NameInput.Text = ""
+    for _, input in ipairs(EnchantInputs) do
+        input.Text = ""
+    end
+    if saved then
+        Status.Text = "● LOADOUT SAVED SUCCESSFULLY"
+        Status.TextColor3 = Theme.GreenLight
+    else
+        Status.Text = "● LOADOUT ADDED - FILE STORAGE UNAVAILABLE"
+        Status.TextColor3 = Color3.fromRGB(255, 190, 110)
+    end
+end)
+
+local function UpdateStatistics()
+    CheckedValue.Text = tostring(Scanner.Checked)
+    FoundValue.Text = tostring(Scanner.Found)
+    if not IntervalValue:IsFocused() then
+        IntervalValue.Text = tostring(ScanInterval) .. "s"
+    end
+    local enabled = #Scanner.GetEnabledLoadouts()
+    if enabled == 0 then
+        Status.Text = "● WAITING FOR ENABLED LOADOUTS"
+        Status.TextColor3 = Theme.Secondary
+    else
+        Status.Text = "● SCANNER RUNNING  ·  "
+            .. enabled .. " LOADOUTS ACTIVE"
+        Status.TextColor3 = Theme.GreenLight
+    end
+end
+
+LoadoutManager.Refresh()
+UpdateStatistics()
+
+Scanner.Running = true
+task.spawn(function()
+    while Scanner.Running and Screen.Parent do
+        local success, err = pcall(function()
+            Scanner.Scan()
+        end)
+        if not success then
+            warn("[SwordScanner] Scan error:", err)
+            Status.Text = "● SCANNER ERROR - CHECK OUTPUT"
+            Status.TextColor3 = Color3.fromRGB(255, 120, 120)
+        end
+        UpdateStatistics()
+        task.wait(ScanInterval)
+    end
+end)
+
+Screen.Destroying:Connect(function()
+    Scanner.Running = false
+end)
+
+print("========================================")
+print("[SwordScanner] VERSION 0.5")
+print("[SwordScanner] UI initialised")
+print("[SwordScanner] Loaded loadouts:", #Loadouts)
+print("[SwordScanner] File storage:", FileSupported)
+print("[SwordScanner] Scanner running - Selling Area filter enabled")
+print("[SwordScanner] Scan interval:", ScanInterval)
+print("========================================")
